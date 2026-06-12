@@ -1,0 +1,105 @@
+{% extends "base.html.j2" %}
+{% block title %}About / Validation &middot; MBB RAPM{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>What is RAPM?</h2>
+  <p>RAPM (regularized adjusted plus-minus) measures each player's impact on point margin
+  per 100 possessions, <b>adjusted for everyone else on the floor</b>. Every constant-lineup
+  stint of every game becomes a regression row: the five players on each side are the
+  predictors and the stint's scoring margin is the outcome. Because all ten on-court players
+  enter each row, a player gets no credit for riding great teammates and no penalty for
+  facing great opponents &mdash; the regression separates those effects.</p>
+  <p>The model is a <b>ridge regression</b>: a penalty &lambda; (chosen by cross-validation,
+  grouped by game so no game leaks across folds) shrinks every coefficient toward zero.
+  Low-minute players have little evidence to push against the prior, so they land near
+  average instead of topping the leaderboard on a lucky 30 minutes &mdash; that is the point
+  of the regularization. Players under {{ low_minutes_flag }} minutes are additionally
+  flagged and hidden by default.</p>
+  <p><b>ORAPM / DRAPM</b> come from a second model with two rows per stint (one per side's
+  offense), giving each player separate offensive and defensive impacts; RAPM = ORAPM + DRAPM.
+  Non-D1 opponents (exhibitions, buy games) are collapsed into a single shared column so they
+  cannot distort D1 ratings.</p>
+  <p>The small grey numbers under each rating decompose it:
+  <b>raw</b> is the player's unadjusted on-court plus-minus per 100 possessions vs the
+  D1 average; <b>tm</b> is the adjustment for the teammates he played with (negative
+  when good teammates inflated his raw number); <b>opp</b> is the adjustment for the
+  competition he faced (positive when a tough schedule deflated it). Raw + tm + opp
+  &asymp; RAPM &mdash; the rows don't sum exactly because ridge shrinkage and home-court
+  are not redistributed.</p>
+  <p class="muted small">Caveat: players who almost always share the floor (or almost never
+  play apart from a star) are hard to separate statistically; ridge keeps them stable but
+  their O/D splits deserve skepticism.</p>
+</div>
+
+<div class="panel">
+  <h2>The three regression models</h2>
+  <p>The leaderboard's model toggle refits the same stint design matrices with three
+  regression families that handle the bias&ndash;variance tradeoff differently:</p>
+  <p><b>Ridge</b> (the default, and what "RAPM" conventionally means) applies an L2 penalty:
+  every player is shrunk smoothly toward zero, no one is eliminated, and collinear teammates
+  share credit. <b>Lasso</b> applies an L1 penalty: it sets most players to exactly zero and
+  keeps only those whose impact the data can clearly support &mdash; a "who actually moves the
+  needle" view, with less shrinkage on the survivors (so their values run hotter).
+  <b>Elastic net</b> blends both penalties, keeping more players than lasso but sparser and
+  less smooth than ridge.</p>
+  {% if v.model_comparison %}
+  <table class="small" style="max-width:560px">
+    <thead><tr><th class="l">Model</th><th>corr w/ net margin</th><th>corr w/ win%</th><th>Players nonzero</th></tr></thead>
+    <tbody>
+    {% for m in models %}{% if v.model_comparison[m.key] %}
+      <tr><td class="l">{{ m.label }}</td>
+        <td>{{ '%.3f'|format(v.model_comparison[m.key].corr_net_margin) }}</td>
+        <td>{{ '%.3f'|format(v.model_comparison[m.key].corr_win_pct) }}</td>
+        <td>{{ v.model_comparison[m.key].nonzero_players }}/{{ v.model_comparison[m.key].n_players }}</td></tr>
+    {% endif %}{% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="muted small">Team aggregates, the Stanford/team pages, season trends, and
+  multi-year history always use ridge; the toggle changes the leaderboard, its rating
+  breakdowns, and the CSV download.</p>
+</div>
+
+<div class="panel">
+  <h2>Pipeline validation &mdash; {{ season_label }}</h2>
+  {% if coverage_note %}<p class="small muted" style="margin-top:-4px">&#9888; {{ coverage_note }}</p>{% endif %}
+  <div class="statgrid">
+    <div class="stat"><div class="v">{{ '%.2f'|format(v.team_sanity.pearson_rapm_vs_net_margin) }}</div>
+      <div class="k">corr: team RAPM vs net margin</div></div>
+    <div class="stat"><div class="v">{{ '%.2f'|format(v.team_sanity.pearson_rapm_vs_win_pct) }}</div>
+      <div class="k">corr: team RAPM vs win%</div></div>
+    <div class="stat"><div class="v">{{ '%.2f'|format(v.lineups.mean_mae_minutes) }}</div>
+      <div class="k">minute reconciliation MAE</div></div>
+    <div class="stat"><div class="v">{{ v.lineups.n_excluded }}/{{ v.lineups.n_games }}</div>
+      <div class="k">games excluded (QA)</div></div>
+    <div class="stat"><div class="v">{{ '{:,}'.format(v.model.n_stints|int) }}</div>
+      <div class="k">stints in model</div></div>
+    <div class="stat"><div class="v">{{ '%.1f'|format(v.model.hca_margin) }}</div>
+      <div class="k">home-court adv (pts/100)</div></div>
+  </div>
+  <p class="small muted" style="margin-top:12px">
+  Lineups are reconstructed from ESPN play-by-play substitution events and validated by
+  comparing each player's reconstructed floor time to his official box-score minutes; games
+  exceeding {{ v.lineups.threshold }} min mean absolute error per player are excluded.
+  The team check aggregates player RAPM (minute-weighted) per team and confirms that good
+  teams rate higher &mdash; positive correlation with both scoring margin and winning percentage.
+  Ridge &lambda;: {{ v.model.lam_margin|int }} (margin model), {{ v.model.lam_od|int }} (O/D model).</p>
+</div>
+
+<div class="panel">
+  <h2>Season availability</h2>
+  <p class="small">Lineup-based RAPM needs per-game substitution events in ESPN's
+  play-by-play, and a season is only published when (nearly) all of its games carry
+  them and pass lineup QA (reconstructed floor time must reconcile with box-score
+  minutes). 2025&ndash;26 is the season published here. Other seasons can be built
+  with <code>make season YEAR=&lt;year&gt;</code>; the pipeline excludes games without
+  usable substitution data and aborts with an explanation if a whole season lacks it.</p>
+</div>
+
+<div class="panel">
+  <h2>Build</h2>
+  <p class="small">Data is pulled with <a href="https://hoopr.sportsdataverse.org/">hoopR</a> (R),
+  modeled with scikit-learn ridge regression (Python), and rendered to this fully static site.
+  Re-run any season with <code>make season YEAR=&lt;year&gt;</code>.</p>
+</div>
+{% endblock %}
